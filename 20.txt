@@ -1,0 +1,192 @@
+import tkinter as tk
+from tkinter import messagebox
+from tkcalendar import DateEntry
+import json
+import sqlite3
+import os
+from datetime import datetime
+
+# --------- Инициализация базы данных ----------
+def init_db():
+    conn = sqlite3.connect("appointments.db")
+    cur = conn.cursor()
+    cur.execute('''CREATE TABLE IF NOT EXISTS appointments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        fio TEXT,
+        date TEXT,
+        time TEXT,
+        cabinet INTEGER
+    )''')
+    conn.commit()
+    conn.close()
+
+init_db()
+
+# --------- Глобальные функции сохранения ---------
+def save_to_db(fio, date_str, time_str, cabinet):
+    conn = sqlite3.connect("appointments.db")
+    cur = conn.cursor()
+    cur.execute('INSERT INTO appointments (fio, date, time, cabinet) VALUES (?, ?, ?, ?)',
+                (fio, date_str, time_str, cabinet))
+    conn.commit()
+    conn.close()
+
+def save_to_json(fio, date_str, time_str, cabinet):
+    filename = "appointments.json"
+    entry = {"fio": fio, "date": date_str, "time": time_str, "cabinet": cabinet}
+    try:
+        if os.path.exists(filename):
+            with open(filename, 'r', encoding='utf-8') as f:
+                records = json.load(f)
+        else:
+            records = []
+    except:
+        records = []
+    records.append(entry)
+    with open(filename, 'w', encoding='utf-8') as f:
+        json.dump(records, f, ensure_ascii=False, indent=2)
+
+# --------- Основные действия приложения ----------
+def clear_fields():
+    entry_fio.delete(0, tk.END)
+    date_entry.set_date(datetime.now())
+    current_hour = datetime.now().hour
+    current_min = datetime.now().minute
+    spin_hour.delete(0, tk.END)
+    spin_hour.insert(0, f"{current_hour:02d}")
+    spin_min.delete(0, tk.END)
+    spin_min.insert(0, f"{current_min:02d}")
+    spin_cab.delete(0, tk.END)
+    spin_cab.insert(0, 1)
+
+def check_time(date, hour, minute):
+    app_datetime = datetime.combine(date, datetime.min.time()).replace(hour=hour, minute=minute)
+    return app_datetime >= datetime.now()
+
+def save_appointment():
+    fio = entry_fio.get().strip()
+    date_appt = date_entry.get_date()
+    hour = int(spin_hour.get())
+    minute = int(spin_min.get())
+    cabinet = int(spin_cab.get())
+    if not fio:
+        messagebox.showwarning("Ошибка", "Введите ФИО пациента!")
+        return
+    if not check_time(date_appt, hour, minute):
+        messagebox.showerror("Ошибка времени", "Время приёма уже прошло!")
+        return
+    date_str = date_appt.strftime('%Y-%m-%d')
+    time_str = f"{hour:02d}:{minute:02d}"
+    save_to_db(fio, date_str, time_str, cabinet)
+    save_to_json(fio, date_str, time_str, cabinet)
+    messagebox.showinfo("OK", "Талон успешно записан!")
+    clear_fields()
+
+def show_today_appointments():
+    window = tk.Toplevel(root)
+    window.title("Записи на сегодня")
+    text = tk.Text(window, width=60, height=20)
+    text.pack()
+    today = datetime.now().strftime('%Y-%m-%d')
+    conn = sqlite3.connect("appointments.db")
+    cur = conn.cursor()
+    cur.execute("SELECT fio, time, cabinet FROM appointments WHERE date=?", (today,))
+    appointments = cur.fetchall()
+    conn.close()
+    if appointments:
+        for idx, (fio, time, cabinet) in enumerate(sorted(appointments, key=lambda x: x[1]), 1):
+            text.insert(tk.END, f"{idx}. {fio} | {time} | Каб. {cabinet}\n")
+    else:
+        text.insert(tk.END, "Записей на сегодня нет.")
+
+def search_by_fio():
+    fio_search = entry_search.get().strip()
+    if not fio_search:
+        messagebox.showwarning("Ошибка", "Введите ФИО для поиска")
+        return
+    conn = sqlite3.connect("appointments.db")
+    cur = conn.cursor()
+    cur.execute("SELECT date, time FROM appointments WHERE fio LIKE ?", ('%'+fio_search+'%',))
+    results = cur.fetchall()
+    conn.close()
+    result_str = ""
+    if results:
+        for dt, tm in results:
+            result_str += f"Дата: {dt}, Время: {tm}\n"
+        label_result.config(text=result_str)
+    else:
+        label_result.config(text="Не найдено.")
+
+# --------- Интерфейс TKinter ----------
+root = tk.Tk()
+root.title("Регистратура - учёт талонов")
+
+# ФИО
+tk.Label(root, text="ФИО пациента:").grid(row=0, column=0, sticky="w")
+entry_fio = tk.Entry(root, width=30)
+entry_fio.grid(row=0, column=1, columnspan=3, pady=5, sticky="we")
+
+# Дата приёма
+tk.Label(root, text="Дата приёма:").grid(row=1, column=0, sticky="w")
+date_entry = DateEntry(root, width=12, background='darkblue', foreground='white', date_pattern='yyyy-mm-dd')
+date_entry.grid(row=1, column=1, sticky="w")
+
+# Время приёма
+tk.Label(root, text="Время:").grid(row=2, column=0, sticky="w")
+spin_hour = tk.Spinbox(root, from_=8, to=20, width=3)
+spin_min = tk.Spinbox(root, values=("00","30"), width=3)
+spin_hour.grid(row=2, column=1, sticky="w")
+spin_min.grid(row=2, column=1, padx=35, sticky="w")
+# Установка текущего времени
+current_hour = datetime.now().hour
+current_min = datetime.now().minute
+spin_hour.delete(0, tk.END)
+spin_hour.insert(0, f"{current_hour:02d}")
+spin_min.delete(0, tk.END)
+spin_min.insert(0, f"{current_min:02d}")
+
+# Кабинет
+tk.Label(root, text="Кабинет:").grid(row=3, column=0, sticky="w")
+spin_cab = tk.Spinbox(root, from_=1, to=20, width=5)
+spin_cab.grid(row=3, column=1, sticky="w")
+spin_cab.delete(0, tk.END)
+spin_cab.insert(0, 1)
+
+# Кнопки
+btn_save = tk.Button(root, text="Записать талон", command=save_appointment)
+btn_save.grid(row=4, column=0, pady=10, sticky="we")
+
+btn_show = tk.Button(root, text="Показать все записи на сегодня", command=show_today_appointments)
+btn_show.grid(row=4, column=1, pady=10, sticky="we")
+
+btn_clear = tk.Button(root, text="Очистить поля", command=clear_fields)
+btn_clear.grid(row=4, column=2, pady=10, sticky="we")
+
+# Поиск
+tk.Label(root, text="Поиск по ФИО:").grid(row=5, column=0, pady=10, sticky="w")
+entry_search = tk.Entry(root, width=20)
+entry_search.grid(row=5, column=1, sticky="w")
+label_result = tk.Label(root, text="", justify="left")
+label_result.grid(row=6, column=0, columnspan=3, sticky="w")
+btn_save = tk.Button(root, text="Записать талон", command=save_appointment)
+btn_save.grid(row=4, column=0, pady=10, sticky="we")
+
+btn_show = tk.Button(root, text="Показать все записи на сегодня", command=show_today_appointments)
+btn_show.grid(row=4, column=1, pady=10, sticky="we")
+
+btn_clear = tk.Button(root, text="Очистить поля", command=clear_fields)
+btn_clear.grid(row=4, column=2, pady=10, sticky="we")
+
+# --------- Блок поиска по ФИО ----------
+tk.Label(root, text="Поиск по ФИО:").grid(row=5, column=0, pady=10, sticky="w")
+
+entry_search = tk.Entry(root, width=20)
+entry_search.grid(row=5, column=1, sticky="w", padx=(0, 10))
+
+btn_search = tk.Button(root, text="Найти по ФИО", command=search_by_fio)
+btn_search.grid(row=5, column=2, sticky="w")
+
+label_result = tk.Label(root, text="", justify="left", anchor="w")
+label_result.grid(row=6, column=0, columnspan=3, sticky="we", padx=5, pady=(5, 10))
+
+root.mainloop()
